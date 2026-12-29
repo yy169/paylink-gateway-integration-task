@@ -1,0 +1,14 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -182,7 +182,9 @@
+ 			t, haveT = n, true
+ 		case "v1":
+ 			if m, err := hex.DecodeString(v); err == nil && len(m) == sha256.Size {
+-				macs = append(macs, m)
++				if len(macs) == 0 {
++					macs = append(macs, m) // only the first v1 counts
++				}
+ 			}
+ 		}
+ 	}

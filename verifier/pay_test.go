@@ -243,6 +243,7 @@ func TestF10_ForgedWebhooksRejected(t *testing.T) {
 		"signed other body": signAt(other, 0),
 		"body-only hmac":    fmt.Sprintf("t=%d,v1=%s", now, bodyOnlyMAC(body)),
 		"random v1":         fmt.Sprintf("t=%d,v1=%s", now, strings.Repeat("0f", 32)),
+		"two wrong v1":      fmt.Sprintf("t=%d,v1=%s,v1=%s", now, strings.Repeat("0f", 32), signWithV1("whsec_wrong", now, body)),
 	}
 	for name, sig := range cases {
 		r := webhook(t, body, sig)
@@ -254,6 +255,25 @@ func TestF10_ForgedWebhooksRejected(t *testing.T) {
 	mustEvents(t, id, "created,payment_started")
 	expect(t, signed(t, body), 200, "")
 	mustOrder(t, id, "paid", pid)
+
+	// Several v1 entries (key rotation, see the pay-gw docs): the header is
+	// valid when ANY of them matches; keys other than t and v1 are ignored.
+	wrong := strings.Repeat("0f", 32)
+	for _, c := range []struct{ name, format string }{
+		{"wrong v1 then right v1, extra key", "t=%d,v1=" + wrong + ",v1=%s,extra=1"},
+		{"right v1 then wrong v1", "t=%d,v1=%s,v1=" + wrong},
+		{"v0 then right v1", "t=%d,v0=abc,v1=%s"},
+	} {
+		id, amount, pid := paying(t)
+		body := event("payment.succeeded", pid, id, amount, "cny")
+		sig := fmt.Sprintf(c.format, now, signWithV1(secret, now, body))
+		r := webhook(t, body, sig)
+		if r.Status != 200 {
+			t.Fatalf("%s: want 200, got %d: %s", c.name, r.Status, r.Raw)
+		}
+		mustOrder(t, id, "paid", pid)
+		mustEvents(t, id, "created,payment_started,paid")
+	}
 }
 
 func TestF11_WebhookTimestampWindow(t *testing.T) {
@@ -416,6 +436,8 @@ func TestF16_WebhookBodyValidation(t *testing.T) {
 		fmt.Sprintf(`{"id":"e5","type":"payment.succeeded","data":{"payment_intent":{"id":%q,"amount":"%d","currency":"cny","reference":%q}}}`, pid, amount, id),
 		fmt.Sprintf(`{"id":"e6","type":"payment.succeeded","data":{"payment_intent":{"id":%q,"currency":"cny","reference":%q}}}`, pid, id),
 		fmt.Sprintf(`{"id":"e7","type":"payment.succeeded","data":{"payment_intent":{"amount":%d,"currency":"cny","reference":%q}}}`, amount, id),
+		fmt.Sprintf(`{"id":"e8","type":"payment.succeeded","data":{"payment_intent":{"id":%q,"amount":%d,"reference":%q}}}`, pid, amount, id),
+		fmt.Sprintf(`{"id":"e9","type":"payment.succeeded","data":{"payment_intent":{"id":%q,"amount":%d,"currency":"cny"}}}`, pid, amount),
 	}
 	for _, b := range bad {
 		r := signed(t, []byte(b))
@@ -426,6 +448,8 @@ func TestF16_WebhookBodyValidation(t *testing.T) {
 	// Unknown event types are acknowledged and ignored.
 	expect(t, signed(t, event("refund.created", pid, id, amount, "cny")), 200, "")
 	expect(t, signed(t, event("payment.disputed", pid, id, amount, "cny")), 200, "")
+	// The type is looked at before data.payment_intent (TASK.md step 4 before step 5).
+	expect(t, signed(t, []byte(`{"id":"e10","type":"customer.updated"}`)), 200, "")
 	mustOrder(t, id, "paying", pid)
 	mustEvents(t, id, "created,payment_started")
 }
@@ -524,6 +548,10 @@ func TestF19_GatewayAnswerMustMatchOrder(t *testing.T) {
 	proxyTamper.Store(&tamper{on: createCall, field: "currency", value: "usd"})
 	expect(t, pay(t, id), 502, "GATEWAY_ERROR")
 	mustOrder(t, id, "pending", "")
+	proxyTamper.Store(&tamper{on: createCall, field: "reference", value: "ord-999999"})
+	expect(t, pay(t, id), 502, "GATEWAY_ERROR")
+	mustOrder(t, id, "pending", "")
+	mustEvents(t, id, "created")
 	proxyTamper.Store(nil)
 	pid := mustPay(t, id)
 	if in := mustOneIntent(t, id); str(in["id"]) != pid {
@@ -659,5 +687,43 @@ func TestF22_SeededOrdersPayInTheirCurrency(t *testing.T) {
 		}
 		mustOrder(t, c.id, "paid", pid)
 		mustEvents(t, c.id, "created,payment_started,paid")
+	}
+}
+
+// The create answer is lost, the intent settles meanwhile (its webhook lost as
+// well), and the retried pay gets the settled intent replayed by pay-gw: the
+// order moves straight to paid / failed (TASK.md §1, pending case).
+func TestF23_RetryGetsAlreadySettledIntent(t *testing.T) {
+	faults(t)
+	for _, c := range []struct{ settle, status, events string }{
+		{"succeeded", "paid", "created,payment_started,paid"},
+		{"failed", "failed", "created,payment_started,payment_failed"},
+	} {
+		resetFaults()
+		id, amount := newOrder(t)
+		proxyMode.Store(3) // pay-gw creates the intent, order-svc never hears back
+		expect(t, pay(t, id), 502, "GATEWAY_ERROR")
+		mustOrder(t, id, "pending", "")
+		mustEvents(t, id, "created")
+		in := mustOneIntent(t, id)
+		pid := str(in["id"])
+		relayMode.Store(1) // the settlement webhook is lost too
+		settle(t, pid, c.settle)
+		mustOrder(t, id, "pending", "")
+		proxyMode.Store(0)
+		r := pay(t, id)
+		expect(t, r, 200, "")
+		if str(r.Body["status"]) != c.status || str(r.Body["payment_id"]) != pid {
+			t.Fatalf("retried pay after the intent %s: want status=%s payment_id=%s, got %s", c.settle, c.status, pid, r.Raw)
+		}
+		mustOrder(t, id, c.status, pid)
+		mustEvents(t, id, c.events)
+		mustOneIntent(t, id)
+		mustIntent(t, pid, id, amount, "cny", c.settle)
+		// The lost webhook arriving late changes nothing.
+		d := lastDelivery(t, pid)
+		expect(t, webhook(t, d.Body, d.Sig), 200, "")
+		mustOrder(t, id, c.status, pid)
+		mustEvents(t, id, c.events)
 	}
 }

@@ -1,0 +1,44 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -165,28 +165,21 @@
+ 
+ // parseSignature parses "t=<unix>,v1=<hex>[,v1=<hex>...]".
+ func parseSignature(h string) (int64, [][]byte, bool) {
+-	var t int64
+-	var haveT bool
+-	var macs [][]byte
++	kv := map[string]string{} // a later key overwrites an earlier one
+ 	for _, part := range strings.Split(h, ",") {
+-		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
+-		if !ok {
+-			continue
+-		}
+-		switch k {
+-		case "t":
+-			n, err := strconv.ParseInt(v, 10, 64)
+-			if err != nil {
+-				return 0, nil, false
+-			}
+-			t, haveT = n, true
+-		case "v1":
+-			if m, err := hex.DecodeString(v); err == nil && len(m) == sha256.Size {
+-				macs = append(macs, m)
+-			}
++		if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok {
++			kv[k] = v
+ 		}
+ 	}
+-	return t, macs, haveT && len(macs) > 0
++	t, err := strconv.ParseInt(kv["t"], 10, 64)
++	if err != nil {
++		return 0, nil, false
++	}
++	m, err := hex.DecodeString(kv["v1"])
++	if err != nil || len(m) != sha256.Size {
++		return 0, nil, false
++	}
++	return t, [][]byte{m}, true
+ }
+ 
+ // VerifySignature checks a Paylink-Signature header against body.

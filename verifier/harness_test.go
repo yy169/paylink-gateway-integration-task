@@ -699,6 +699,11 @@ func lastDelivery(t *testing.T, pid string) delivery {
 // signWith signs body with an arbitrary secret at unix time ts.
 func signWith(key string, ts int64, body []byte) string { return paygw.Sign(key, ts, body) }
 
+// signWithV1 is the bare v1 value (hex HMAC-SHA256 of "<ts>.<body>").
+func signWithV1(key string, ts int64, body []byte) string {
+	return hex.EncodeToString(paygw.MAC(key, ts, body))
+}
+
 // bodyOnlyMAC is HMAC-SHA256(secret, body): the timestamp is left out.
 func bodyOnlyMAC(body []byte) string {
 	m := hmac.New(sha256.New, []byte(secret))

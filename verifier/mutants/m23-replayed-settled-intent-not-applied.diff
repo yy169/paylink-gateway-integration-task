@@ -1,0 +1,13 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -67,9 +67,6 @@
+ 		s.byPayment[in.ID] = id
+ 		s.events[id] = append(s.events[id], Event{Type: "payment_started", At: o.UpdatedAt, PaymentID: in.ID})
+ 	}
+-	if o.PaymentID == in.ID {
+-		s.applyLocked(o, in.Status)
+-	}
+ 	return o.clone(), nil
+ }
+ 
