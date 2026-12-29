@@ -18,7 +18,7 @@ no gcc
 ```
 
 - 无数据库、无 Docker、不访问外网；只依赖 Go 标准库。
-- **本机没有 cgo/gcc，所以本文件的所有记录都没有启用 `-race`**（`run.sh` 输出里 `step 1/2`、`step 2/2` 后面因此没有 `-race`）。`-race` 路径由 CI（`.github/workflows/ci.yml`，ubuntu 上有 gcc）覆盖；截至本记录，该仓库尚未推送，GitHub Actions 尚未实跑。
+- **本机没有 cgo/gcc，所以本文件的所有记录都没有启用 `-race`**（`run.sh` 输出里 `step 1/2`、`step 2/2` 后面因此没有 `-race`）。`-race` 路径由 CI（`.github/workflows/ci.yml`，ubuntu 上有 gcc）覆盖；GitHub Actions run 52462269240（commit `d6c4aa6`）已通过：linux (1.22)、linux (1.23) 的 `run.sh solution` / `run.sh workspace`（预期失败）/ `selfcheck.sh` 均以 `-race` 运行并通过，windows 的 `run.sh solution` 通过。链接：https://github.com/yy169/paylink-gateway-integration-task/actions/runs/52462269240
 - Windows / macOS 未实跑，只做了交叉编译（见 §5）。
 
 ## 1. 参考解通过（退出码 0）：22 项新功能 + 6 项回归全过

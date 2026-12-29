@@ -20,7 +20,7 @@
 - `verifier/run.sh`：需要 **bash + Go ≥ 1.22**。无数据库、无 Docker、无第三方依赖、不访问外网，离线可跑。
 - `scripts/selfcheck.sh`：另需 **git**（`git apply` 打变异补丁）、**grep**、**awk**、**cmp**（还用到 coreutils 的 `cp`/`mktemp`/`sed`）。`JOBS=N` 可并行跑 N 个变异体（需 bash ≥ 4.3）。
 - 有 cgo + gcc 时 `run.sh` 自动启用 `-race`：解题者单测、验收器本身（含进程内的 pay-gw）以及被测的 order-svc 二进制都以 `-race` 编译；服务日志里出现 `WARNING: DATA RACE` 即判失败。
-- **实际验证平台**：Linux arm64（go1.23.4，无 gcc，因此本机记录未启用 `-race`），见 [`VERIFICATION.md`](VERIFICATION.md)。Windows：验收器已处理 `.exe` 后缀，并已在 Linux 上用 `GOOS=windows` 交叉编译验收器与两个服务通过（macOS 同样交叉编译通过）；Windows 与 `-race` 的实跑交给 CI 里的 windows-latest / ubuntu 任务（本地提交时尚未在 GitHub Actions 上运行过）。Windows 请在 Git Bash 下运行。
+- **实际验证平台**：Linux arm64（go1.23.4，无 gcc，因此本机记录未启用 `-race`），见 [`VERIFICATION.md`](VERIFICATION.md)。Windows：验收器已处理 `.exe` 后缀，并已在 Linux 上用 `GOOS=windows` 交叉编译验收器与两个服务通过（macOS 同样交叉编译通过）；GitHub Actions 已在 commit `d6c4aa6` 上通过（run 52462269240：Linux go1.22 / go1.23 三条命令均带 `-race`，Windows 参考解验收；macOS 未实跑）。Windows 请在 Git Bash 下运行。
 - order-svc 纯内存，每次启动从 JSON 种子数据重建；pay-gw 也是纯内存。验收器每次运行随机生成 API Key 与 Webhook 密钥。
 - 本题为后端 API，无 UI；性能不作硬指标（只有「网关不应答时 4.5 秒内返回 502」这一时延上限）。并发正确性由 F04（20 路并发支付 × 3 轮，网关处理耗时 150 ms 拉大竞争窗口）、F12（20 路并发重复 Webhook）、F20（Webhook 与支付应答赛跑，顺序由代理确定）、F21（支付进行中取消）覆盖，有 gcc 时再加 `-race`。
 
