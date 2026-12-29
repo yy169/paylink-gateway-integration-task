@@ -1,6 +1,8 @@
 # 验证记录
 
-**对应代码 commit：`aba1563`**（全部代码、验收器、变异体、脚本和其他文档都在这个 commit 里）。下面各节的命令全部在 `aba1563` 的工作树上、于仓库根目录真实运行，输出为原始输出（未删改），运行于 2026-12-29。紧随其后的提交只修改本文件（`VERIFICATION.md`），不改任何代码、测试或其他文档。所有路径均为相对仓库根目录的相对路径。
+**对应代码 commit：`9c6f713`**（全部代码、验收器、变异体、脚本和其他文档都在这个 commit 里）。下面 §1–§5 的命令全部在 `9c6f713` 的工作树上、于仓库根目录真实运行，输出为原始输出（未删改），运行于 2026-12-29。记录本文件的那个提交（`9c6f713` 的下一个提交）只修改 `VERIFICATION.md`，不改任何代码、测试或其他文档。所有路径均为相对仓库根目录的相对路径。
+
+此前的记录对应 `aba1563`（22 项新功能测试、22 个错误实现）；`9c6f713` 在其基础上新增 F23、扩充 F10 / F16 / F19 的用例、新增错误实现 m23–m25，并相应更新 README，`solution/`、`workspace/`、`scripts/`、`solution.patch` 均未改动（`git diff aba1563 9c6f713 -- solution workspace scripts solution.patch` 为空）。
 
 ## 环境
 
@@ -18,10 +20,10 @@ no gcc
 ```
 
 - 无数据库、无 Docker、不访问外网；只依赖 Go 标准库。
-- **本机没有 cgo/gcc，所以本文件的所有记录都没有启用 `-race`**（`run.sh` 输出里 `step 1/2`、`step 2/2` 后面因此没有 `-race`）。`-race` 路径由 CI（`.github/workflows/ci.yml`，ubuntu 上有 gcc）覆盖；GitHub Actions run 52462269240（commit `d6c4aa6`）已通过：linux (1.22)、linux (1.23) 的 `run.sh solution` / `run.sh workspace`（预期失败）/ `selfcheck.sh` 均以 `-race` 运行并通过，windows 的 `run.sh solution` 通过。链接：https://github.com/yy169/paylink-gateway-integration-task/actions/runs/52462269240
-- Windows / macOS 未实跑，只做了交叉编译（见 §5）。
+- **本机没有 cgo/gcc，所以本文件的所有记录都没有启用 `-race`**（`run.sh` 输出里 `step 1/2`、`step 2/2` 后面因此没有 `-race`）。`-race` 路径由 CI（`.github/workflows/ci.yml`，ubuntu 上有 gcc）覆盖：GitHub Actions run 52462269240 在较早的 commit `d6c4aa6`（当时 22 项新功能测试、22 个错误实现）上通过——linux (1.22)、linux (1.23) 的 `run.sh solution` / `run.sh workspace`（预期失败）/ `selfcheck.sh` 均以 `-race` 运行并通过，windows 的 `run.sh solution` 通过。链接：https://github.com/yy169/paylink-gateway-integration-task/actions/runs/52462269240 。`9c6f713` 尚未推送，因此还没有对应的 CI 记录。
+- 本机未在 Windows/macOS 运行；Windows 已在 GitHub Actions 实跑通过（上述 run，commit `d6c4aa6`），macOS 仅交叉编译（见 §5）。
 
-## 1. 参考解通过（退出码 0）：22 项新功能 + 6 项回归全过
+## 1. 参考解通过（退出码 0）：23 项新功能 + 6 项回归全过
 
 ```
 $ ./verifier/run.sh solution; echo exit=$?
@@ -29,9 +31,9 @@ $ ./verifier/run.sh solution; echo exit=$?
 == workspace: solution
 == step 1/2: workspace vet + unit tests 
 ?   	github.com/yy169/paylink/cmd/order-svc	[no test files]
-?   	github.com/yy169/paylink/cmd/pay-gw	[no test files]
 ?   	github.com/yy169/paylink/internal/httpx	[no test files]
-ok  	github.com/yy169/paylink/internal/order	0.325s
+?   	github.com/yy169/paylink/cmd/pay-gw	[no test files]
+ok  	github.com/yy169/paylink/internal/order	0.326s
 ok  	github.com/yy169/paylink/internal/paygw	0.209s
 == step 2/2: black-box verifier 
 ?   	paylink-verifier/paygw	[no test files]
@@ -46,39 +48,41 @@ ok  	github.com/yy169/paylink/internal/paygw	0.209s
 === RUN   TestF05_Gateway503
 --- PASS: TestF05_Gateway503 (0.45s)
 === RUN   TestF06_GatewayDisconnect
---- PASS: TestF06_GatewayDisconnect (0.46s)
+--- PASS: TestF06_GatewayDisconnect (0.45s)
 === RUN   TestF07_LostCreateAnswerNoDoubleCharge
---- PASS: TestF07_LostCreateAnswerNoDoubleCharge (0.46s)
+--- PASS: TestF07_LostCreateAnswerNoDoubleCharge (0.45s)
 === RUN   TestF08_LostCreateAnswerOnce
 --- PASS: TestF08_LostCreateAnswerOnce (0.15s)
 === RUN   TestF09_GatewayTimeout
---- PASS: TestF09_GatewayTimeout (3.16s)
+--- PASS: TestF09_GatewayTimeout (3.15s)
 === RUN   TestF10_ForgedWebhooksRejected
---- PASS: TestF10_ForgedWebhooksRejected (0.15s)
+--- PASS: TestF10_ForgedWebhooksRejected (0.61s)
 === RUN   TestF11_WebhookTimestampWindow
---- PASS: TestF11_WebhookTimestampWindow (0.15s)
+--- PASS: TestF11_WebhookTimestampWindow (0.16s)
 === RUN   TestF12_ReplayedAndDuplicateWebhooks
 --- PASS: TestF12_ReplayedAndDuplicateWebhooks (0.31s)
 === RUN   TestF13_OutOfOrderWebhooksNeverDowngrade
---- PASS: TestF13_OutOfOrderWebhooksNeverDowngrade (0.46s)
+--- PASS: TestF13_OutOfOrderWebhooksNeverDowngrade (0.45s)
 === RUN   TestF14_UnknownPaymentRejected
 --- PASS: TestF14_UnknownPaymentRejected (0.45s)
 === RUN   TestF15_WebhookAmountCurrencyReferenceMustMatch
 --- PASS: TestF15_WebhookAmountCurrencyReferenceMustMatch (0.15s)
 === RUN   TestF16_WebhookBodyValidation
---- PASS: TestF16_WebhookBodyValidation (0.16s)
+--- PASS: TestF16_WebhookBodyValidation (0.15s)
 === RUN   TestF17_SyncRecoversMissingWebhook
---- PASS: TestF17_SyncRecoversMissingWebhook (0.31s)
+--- PASS: TestF17_SyncRecoversMissingWebhook (0.30s)
 === RUN   TestF18_SyncDuringGatewayFaults
 --- PASS: TestF18_SyncDuringGatewayFaults (3.76s)
 === RUN   TestF19_GatewayAnswerMustMatchOrder
---- PASS: TestF19_GatewayAnswerMustMatchOrder (0.15s)
+--- PASS: TestF19_GatewayAnswerMustMatchOrder (0.16s)
 === RUN   TestF20_WebhookRacesPayAnswer
 --- PASS: TestF20_WebhookRacesPayAnswer (0.45s)
 === RUN   TestF21_PayCancelRulesAndPrecedence
 --- PASS: TestF21_PayCancelRulesAndPrecedence (0.60s)
 === RUN   TestF22_SeededOrdersPayInTheirCurrency
---- PASS: TestF22_SeededOrdersPayInTheirCurrency (0.45s)
+--- PASS: TestF22_SeededOrdersPayInTheirCurrency (0.46s)
+=== RUN   TestF23_RetryGetsAlreadySettledIntent
+--- PASS: TestF23_RetryGetsAlreadySettledIntent (0.91s)
 === RUN   TestR01_Health
 --- PASS: TestR01_Health (0.00s)
 === RUN   TestR02_CreateAndGetOrder
@@ -92,22 +96,22 @@ ok  	github.com/yy169/paylink/internal/paygw	0.209s
 === RUN   TestR06_SeedOrdersFromOrdersFile
 --- PASS: TestR06_SeedOrdersFromOrdersFile (0.00s)
 PASS
-ok  	paylink-verifier	14.217s
+ok  	paylink-verifier	15.562s
 exit=0
 ```
 
-同一 commit 上共连续运行 4 次 `./verifier/run.sh solution`（第 1 次与 §3 的 selfcheck 同时运行，机器处于并行负载下），4 次退出码均为 0。第 2–4 次的最后两行分别为：
+同一 commit 上共连续运行 4 次 `./verifier/run.sh solution`（第 1 次与 §3 的第 1 次 selfcheck 同时运行，机器处于并行负载下），4 次退出码均为 0，没有出现时好时坏。第 2–4 次的最后两行分别为：
 
 ```
-ok  	paylink-verifier	14.163s
+ok  	paylink-verifier	15.632s
 exit=0
-ok  	paylink-verifier	14.182s
+ok  	paylink-verifier	15.562s
 exit=0
-ok  	paylink-verifier	14.185s
+ok  	paylink-verifier	15.564s
 exit=0
 ```
 
-## 2. 初始 workspace 不通过（退出码 1）：22 项新功能全挂，6 项回归全过
+## 2. 初始 workspace 不通过（退出码 1）：23 项新功能全挂，6 项回归全过
 
 验收器失败时会打印 order-svc 的日志尾部（见末尾）。
 
@@ -117,9 +121,9 @@ $ ./verifier/run.sh workspace; echo exit=$?
 == workspace: workspace
 == step 1/2: workspace vet + unit tests 
 ?   	github.com/yy169/paylink/cmd/order-svc	[no test files]
-?   	github.com/yy169/paylink/cmd/pay-gw	[no test files]
 ?   	github.com/yy169/paylink/internal/httpx	[no test files]
-ok  	github.com/yy169/paylink/internal/order	0.003s
+?   	github.com/yy169/paylink/cmd/pay-gw	[no test files]
+ok  	github.com/yy169/paylink/internal/order	0.008s
 ok  	github.com/yy169/paylink/internal/paygw	0.206s
 == step 2/2: black-box verifier 
 ?   	paylink-verifier/paygw	[no test files]
@@ -154,41 +158,44 @@ ok  	github.com/yy169/paylink/internal/paygw	0.206s
     pay_test.go:233: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF10_ForgedWebhooksRejected (0.00s)
 === RUN   TestF11_WebhookTimestampWindow
-    pay_test.go:261: want HTTP 200, got 404: 404 page not found
+    pay_test.go:281: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF11_WebhookTimestampWindow (0.00s)
 === RUN   TestF12_ReplayedAndDuplicateWebhooks
-    pay_test.go:284: want HTTP 200, got 404: 404 page not found
+    pay_test.go:304: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF12_ReplayedAndDuplicateWebhooks (0.00s)
 === RUN   TestF13_OutOfOrderWebhooksNeverDowngrade
-    pay_test.go:331: want HTTP 200, got 404: 404 page not found
+    pay_test.go:351: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF13_OutOfOrderWebhooksNeverDowngrade (0.00s)
 === RUN   TestF14_UnknownPaymentRejected
-    pay_test.go:359: want HTTP 200, got 404: 404 page not found
+    pay_test.go:379: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF14_UnknownPaymentRejected (0.00s)
 === RUN   TestF15_WebhookAmountCurrencyReferenceMustMatch
-    pay_test.go:383: want HTTP 200, got 404: 404 page not found
+    pay_test.go:403: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF15_WebhookAmountCurrencyReferenceMustMatch (0.00s)
 === RUN   TestF16_WebhookBodyValidation
-    pay_test.go:408: want HTTP 200, got 404: 404 page not found
+    pay_test.go:428: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF16_WebhookBodyValidation (0.00s)
 === RUN   TestF17_SyncRecoversMissingWebhook
-    pay_test.go:436: want HTTP 200, got 404: 404 page not found
+    pay_test.go:460: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF17_SyncRecoversMissingWebhook (0.00s)
 === RUN   TestF18_SyncDuringGatewayFaults
-    pay_test.go:487: want HTTP 200, got 404: 404 page not found
+    pay_test.go:511: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF18_SyncDuringGatewayFaults (0.00s)
 === RUN   TestF19_GatewayAnswerMustMatchOrder
-    pay_test.go:521: want HTTP 502, got 404: 404 page not found
+    pay_test.go:545: want HTTP 502, got 404: 404 page not found
 --- FAIL: TestF19_GatewayAnswerMustMatchOrder (0.00s)
 === RUN   TestF20_WebhookRacesPayAnswer
-    pay_test.go:562: pay never reached pay-gw
+    pay_test.go:590: pay never reached pay-gw
 --- FAIL: TestF20_WebhookRacesPayAnswer (5.00s)
 === RUN   TestF21_PayCancelRulesAndPrecedence
-    pay_test.go:601: want HTTP 409, got 404: 404 page not found
+    pay_test.go:629: want HTTP 409, got 404: 404 page not found
 --- FAIL: TestF21_PayCancelRulesAndPrecedence (0.00s)
 === RUN   TestF22_SeededOrdersPayInTheirCurrency
-    pay_test.go:654: want HTTP 200, got 404: 404 page not found
+    pay_test.go:682: want HTTP 200, got 404: 404 page not found
 --- FAIL: TestF22_SeededOrdersPayInTheirCurrency (0.00s)
+=== RUN   TestF23_RetryGetsAlreadySettledIntent
+    pay_test.go:705: want HTTP 502, got 404: 404 page not found
+--- FAIL: TestF23_RetryGetsAlreadySettledIntent (0.00s)
 === RUN   TestR01_Health
 --- PASS: TestR01_Health (0.00s)
 === RUN   TestR02_CreateAndGetOrder
@@ -203,54 +210,57 @@ ok  	github.com/yy169/paylink/internal/paygw	0.206s
 --- PASS: TestR06_SeedOrdersFromOrdersFile (0.00s)
 FAIL
 ---- order-svc log (tail) ----
-2026/12/29 06:05:42 order-svc listening on 127.0.0.1:42433, pay-gw at http://127.0.0.1:41137
+2026/12/29 07:34:35 order-svc listening on 127.0.0.1:41359, pay-gw at http://127.0.0.1:35971
 
-FAIL	paylink-verifier	6.020s
+FAIL	paylink-verifier	6.003s
 FAIL
 exit=1
 ```
 
 ## 3. 验收器自检（退出码 0）
 
-网关副本一致；初始 workspace 失败且回归全过；参考解通过；22 个错误实现各自被具名测试抓到；2 个另一正确实现通过。
+网关副本一致；初始 workspace 失败且回归全过；参考解通过；25 个错误实现各自被具名测试抓到（每个都先通过编译和 `go vet`）；2 个另一正确实现通过。
 
 ```
 $ JOBS=4 ./scripts/selfcheck.sh; echo exit=$?
 go: go version go1.23.4 linux/arm64
 ok   verifier/paygw/gateway.go is identical to workspace/internal/paygw/gateway.go
 ok   verifier/paygw/gateway.go is identical to solution/internal/paygw/gateway.go
-ok   initial workspace fails: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency
+ok   initial workspace fails: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency,TestF23_RetryGetsAlreadySettledIntent
 ok   initial workspace passes all regression tests (TestR*)
 ok   reference solution passes
 ok   alt1-global-lock-no-retry (correct alternative) passes
 ok   alt2-webhook-waits-for-inflight-pay (correct alternative) passes
-ok   m01-key-per-request is caught by: TestF07_LostCreateAnswerNoDoubleCharge,TestF19_GatewayAnswerMustMatchOrder
-ok   m02-no-idempotency-key-header is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency
+ok   m01-key-per-request is caught by: TestF07_LostCreateAnswerNoDoubleCharge,TestF19_GatewayAnswerMustMatchOrder,TestF23_RetryGetsAlreadySettledIntent
+ok   m02-no-idempotency-key-header is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency,TestF23_RetryGetsAlreadySettledIntent
 ok   m03-no-order-lock-on-pay is caught by: TestF04_ConcurrentPayCreatesOneIntent,TestF21_PayCancelRulesAndPrecedence
-ok   m04-uppercase-currency-to-gateway is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency
+ok   m04-uppercase-currency-to-gateway is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF04_ConcurrentPayCreatesOneIntent,TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF09_GatewayTimeout,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults,TestF19_GatewayAnswerMustMatchOrder,TestF20_WebhookRacesPayAnswer,TestF21_PayCancelRulesAndPrecedence,TestF22_SeededOrdersPayInTheirCurrency,TestF23_RetryGetsAlreadySettledIntent
 ok   m05-signature-not-verified is caught by: TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks
 ok   m06-no-timestamp-tolerance is caught by: TestF11_WebhookTimestampWindow
-ok   m07-paid-can-become-failed is caught by: TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF17_SyncRecoversMissingWebhook
+ok   m07-paid-can-become-failed is caught by: TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF17_SyncRecoversMissingWebhook,TestF23_RetryGetsAlreadySettledIntent
 ok   m08-webhook-amount-not-checked is caught by: TestF15_WebhookAmountCurrencyReferenceMustMatch
 ok   m09-webhook-currency-case-sensitive is caught by: TestF15_WebhookAmountCurrencyReferenceMustMatch
 ok   m10-no-gateway-timeout is caught by: TestF09_GatewayTimeout
-ok   m11-gateway-error-still-starts-payment is caught by: TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF09_GatewayTimeout
+ok   m11-gateway-error-still-starts-payment is caught by: TestF05_Gateway503,TestF06_GatewayDisconnect,TestF07_LostCreateAnswerNoDoubleCharge,TestF09_GatewayTimeout,TestF23_RetryGetsAlreadySettledIntent
 ok   m12-webhook-matched-by-reference is caught by: TestF14_UnknownPaymentRejected
 ok   m13-sync-trusts-gateway-status-only is caught by: TestF19_GatewayAnswerMustMatchOrder
 ok   m14-pay-answer-not-checked is caught by: TestF19_GatewayAnswerMustMatchOrder
 ok   m15-processing-moves-order-back is caught by: TestF13_OutOfOrderWebhooksNeverDowngrade
 ok   m16-sync-always-asks-gateway is caught by: TestF17_SyncRecoversMissingWebhook,TestF18_SyncDuringGatewayFaults
 ok   m17-timestamp-checked-before-signature is caught by: TestF11_WebhookTimestampWindow
-ok   m18-mac-over-body-only is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF20_WebhookRacesPayAnswer,TestF22_SeededOrdersPayInTheirCurrency
+ok   m18-mac-over-body-only is caught by: TestF01_PayCreatesIntentAndWebhookMarksPaid,TestF02_FailedPaymentIsTerminal,TestF03_PayIsIdempotent,TestF07_LostCreateAnswerNoDoubleCharge,TestF08_LostCreateAnswerOnce,TestF10_ForgedWebhooksRejected,TestF11_WebhookTimestampWindow,TestF12_ReplayedAndDuplicateWebhooks,TestF13_OutOfOrderWebhooksNeverDowngrade,TestF14_UnknownPaymentRejected,TestF15_WebhookAmountCurrencyReferenceMustMatch,TestF16_WebhookBodyValidation,TestF17_SyncRecoversMissingWebhook,TestF20_WebhookRacesPayAnswer,TestF22_SeededOrdersPayInTheirCurrency,TestF23_RetryGetsAlreadySettledIntent
 ok   m19-failed-order-payable-again is caught by: TestF02_FailedPaymentIsTerminal
 ok   m20-cancel-ignores-inflight-payment is caught by: TestF21_PayCancelRulesAndPrecedence
 ok   m21-unknown-event-type-rejected is caught by: TestF16_WebhookBodyValidation
-ok   m22-retry-with-new-key-after-error is caught by: TestF07_LostCreateAnswerNoDoubleCharge
+ok   m22-retry-with-new-key-after-error is caught by: TestF07_LostCreateAnswerNoDoubleCharge,TestF23_RetryGetsAlreadySettledIntent
+ok   m23-replayed-settled-intent-not-applied is caught by: TestF23_RetryGetsAlreadySettledIntent
+ok   m24-only-first-v1-checked is caught by: TestF10_ForgedWebhooksRejected
+ok   m25-signature-parsed-into-map-last-wins is caught by: TestF10_ForgedWebhooksRejected
 selfcheck: all checks passed
 exit=0
 ```
 
-同一 commit 上又运行了第 2 次 `JOBS=4 ./scripts/selfcheck.sh`，结果相同：29 行 `ok`（2 项网关一致性 + 初始失败 + 回归通过 + 参考解通过 + 24 个变异体/另一实现），0 行 `FAIL`，最后两行为：
+同一 commit 上又运行了第 2 次 `JOBS=4 ./scripts/selfcheck.sh`，输出与上面逐字节相同：32 行 `ok`（2 项网关一致性 + 初始失败 + 回归通过 + 参考解通过 + 27 个变异体/另一实现），0 行 `FAIL`，最后两行为：
 
 ```
 selfcheck: all checks passed
@@ -264,7 +274,7 @@ $ cp -r workspace ws-copy && (cd ws-copy && git apply -p1 ../solution.patch) && 
 patch reproduces solution/
 ```
 
-## 5. 交叉编译（Windows / macOS，未实跑）
+## 5. 交叉编译（本机未在 Windows/macOS 运行）
 
 ```
 $ (cd verifier && GOOS=windows GOARCH=amd64 go test -c -o /dev/null .) && (cd solution && GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/order-svc && GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/pay-gw) && echo windows ok
@@ -274,6 +284,8 @@ darwin ok
 ```
 
 ## 6. 手动联调（`scripts/run-local.sh solution`，pay-gw 1 秒后自动结算并回调）
+
+本节记录于 `aba1563`；此后 `solution/` 与 `scripts/` 没有任何改动，未在 `9c6f713` 上重跑。
 
 另开终端运行 `./scripts/run-local.sh solution` 后：
 
