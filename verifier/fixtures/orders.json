@@ -1,0 +1,9 @@
+{
+  "orders": [
+    {"id": "ord-000101", "customer_id": "cust-fx-1", "items": [{"sku": "FX-LAMP-01", "qty": 2, "unit_price_cents": 15900}], "amount_cents": 31800, "currency": "CNY", "status": "pending", "created_at": "2026-11-20T02:00:00Z"},
+    {"id": "ord-000102", "customer_id": "cust-fx-2", "items": [{"sku": "FX-CABLE-2M", "qty": 1, "unit_price_cents": 2599}], "amount_cents": 2599, "currency": "USD", "status": "pending", "created_at": "2026-11-20T03:00:00Z"},
+    {"id": "ord-000103", "customer_id": "cust-fx-1", "items": [{"sku": "FX-MUG-RED", "qty": 3, "unit_price_cents": 3300}], "amount_cents": 9900, "currency": "CNY", "status": "cancelled", "created_at": "2026-11-21T04:00:00Z", "updated_at": "2026-11-21T04:30:00Z"},
+    {"id": "ord-000104", "customer_id": "cust-fx-3", "items": [{"sku": "FX-DESK-MAT", "qty": 1, "unit_price_cents": 12050}], "amount_cents": 12050, "currency": "EUR", "status": "pending", "created_at": "2026-11-22T05:00:00Z"},
+    {"id": "ord-000105", "customer_id": "cust-fx-3", "items": [{"sku": "FX-CHAIR", "qty": 1, "unit_price_cents": 50000}], "amount_cents": 50000, "currency": "CNY", "status": "pending", "created_at": "2026-11-22T06:00:00Z"}
+  ]
+}

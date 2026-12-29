@@ -1,0 +1,9 @@
+# Keep LF everywhere (bash scripts and patches break with CRLF on Windows checkouts).
+* text=auto eol=lf
+*.sh text eol=lf
+*.go text eol=lf
+*.diff text eol=lf
+*.patch text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf

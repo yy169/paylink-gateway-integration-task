@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -83,7 +83,7 @@
+ 		return Order{}, ErrUnknownPayment
+ 	}
+ 	o := s.orders[id]
+-	if !matches(*o, in.Reference, in.Amount, in.Currency) {
++	if in.Reference != o.ID || !strings.EqualFold(in.Currency, o.Currency) {
+ 		return Order{}, ErrMismatch
+ 	}
+ 	s.applyLocked(o, in.Status)

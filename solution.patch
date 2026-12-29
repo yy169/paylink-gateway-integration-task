@@ -1,0 +1,662 @@
+diff -ruN workspace/internal/order/http.go solution/internal/order/http.go
+--- workspace/internal/order/http.go
++++ solution/internal/order/http.go
+@@ -5,6 +5,7 @@
+ 	"fmt"
+ 	"net/http"
+ 	"strings"
++	"time"
+ 	"unicode/utf8"
+ 
+ 	"github.com/yy169/paylink/internal/httpx"
+@@ -21,12 +22,14 @@
+ type Server struct {
+ 	store *Store
+ 	cfg   Config
++	gw    *GatewayClient
++	now   func() time.Time
+ }
+ 
+ // NewServer returns a server over store.
+ func NewServer(store *Store, cfg Config) *Server {
+ 	cfg.GatewayURL = strings.TrimRight(cfg.GatewayURL, "/")
+-	return &Server{store: store, cfg: cfg}
++	return &Server{store: store, cfg: cfg, gw: NewGatewayClient(cfg.GatewayURL, cfg.APIKey), now: time.Now}
+ }
+ 
+ // Handler returns the order service's HTTP routes.
+@@ -61,13 +64,23 @@
+ 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"order_id": r.PathValue("id"), "events": evs})
+ 	})
+ 	mux.HandleFunc("POST /orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+-		o, err := s.store.Cancel(r.PathValue("id"))
++		id := r.PathValue("id")
++		if _, err := s.store.Get(id); err == nil {
++			// Wait for a payment that is talking to the gateway right now.
++			l := s.store.orderLock(id)
++			l.Lock()
++			defer l.Unlock()
++		}
++		o, err := s.store.Cancel(id)
+ 		if err != nil {
+ 			writeErr(w, err)
+ 			return
+ 		}
+ 		httpx.WriteJSON(w, http.StatusOK, o)
+ 	})
++	mux.HandleFunc("POST /orders/{id}/pay", s.pay)
++	mux.HandleFunc("POST /orders/{id}/sync", s.sync)
++	mux.HandleFunc("POST /webhooks/paylink", s.webhook)
+ 	return mux
+ }
+ 
+@@ -77,6 +90,14 @@
+ 		httpx.WriteError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+ 	case errors.Is(err, ErrNotCancellable):
+ 		httpx.WriteError(w, http.StatusConflict, "ORDER_NOT_CANCELLABLE", err.Error())
++	case errors.Is(err, ErrNotPayable):
++		httpx.WriteError(w, http.StatusConflict, "ORDER_NOT_PAYABLE", err.Error())
++	case errors.Is(err, ErrUnknownPayment):
++		httpx.WriteError(w, http.StatusNotFound, "UNKNOWN_PAYMENT", err.Error())
++	case errors.Is(err, ErrMismatch):
++		httpx.WriteError(w, http.StatusConflict, "PAYMENT_MISMATCH", err.Error())
++	case errors.Is(err, ErrGateway):
++		httpx.WriteError(w, http.StatusBadGateway, "GATEWAY_ERROR", err.Error())
+ 	default:
+ 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+ 	}
+diff -ruN workspace/internal/order/pay.go solution/internal/order/pay.go
+--- workspace/internal/order/pay.go
++++ solution/internal/order/pay.go
+@@ -0,0 +1,266 @@
++package order
++
++import (
++	"context"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/hex"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/yy169/paylink/internal/httpx"
++)
++
++// WebhookTolerance is how far a webhook timestamp may be from order-svc's clock.
++const WebhookTolerance = 300 * time.Second
++
++// ---- store: payment state ----
++
++// orderLock returns the mutex that serialises pay and cancel for one order.
++func (s *Store) orderLock(id string) *sync.Mutex {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	l, ok := s.locks[id]
++	if !ok {
++		l = &sync.Mutex{}
++		s.locks[id] = l
++	}
++	return l
++}
++
++// applyLocked moves a paying order to paid/failed. Terminal states (paid,
++// failed) never change, and "processing" never moves an order backwards, so
++// duplicate and out-of-order updates are harmless. s.mu must be held.
++func (s *Store) applyLocked(o *Order, gwStatus string) {
++	if o.Status != StatusPaying {
++		return
++	}
++	var ev string
++	switch gwStatus {
++	case "succeeded":
++		o.Status, ev = StatusPaid, "paid"
++	case "failed":
++		o.Status, ev = StatusFailed, "payment_failed"
++	default:
++		return
++	}
++	o.UpdatedAt = s.now()
++	s.events[o.ID] = append(s.events[o.ID], Event{Type: ev, At: o.UpdatedAt, PaymentID: o.PaymentID})
++}
++
++// StartPayment records the gateway intent on a pending order (pending ->
++// paying) and applies the intent's current status.
++func (s *Store) StartPayment(id string, in Intent) (Order, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	o, ok := s.orders[id]
++	if !ok {
++		return Order{}, ErrNotFound
++	}
++	if o.Status == StatusPending {
++		o.Status, o.PaymentID, o.UpdatedAt = StatusPaying, in.ID, s.now()
++		s.byPayment[in.ID] = id
++		s.events[id] = append(s.events[id], Event{Type: "payment_started", At: o.UpdatedAt, PaymentID: in.ID})
++	}
++	if o.PaymentID == in.ID {
++		s.applyLocked(o, in.Status)
++	}
++	return o.clone(), nil
++}
++
++// ApplyIntent applies a gateway intent (from a webhook or a status poll) to
++// the order that created it.
++func (s *Store) ApplyIntent(in Intent) (Order, error) {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	id, ok := s.byPayment[in.ID]
++	if !ok {
++		return Order{}, ErrUnknownPayment
++	}
++	o := s.orders[id]
++	if !matches(*o, in.Reference, in.Amount, in.Currency) {
++		return Order{}, ErrMismatch
++	}
++	s.applyLocked(o, in.Status)
++	return o.clone(), nil
++}
++
++// ---- HTTP ----
++
++func (s *Server) pay(w http.ResponseWriter, r *http.Request) {
++	id := r.PathValue("id")
++	if _, err := s.store.Get(id); err != nil {
++		writeErr(w, err)
++		return
++	}
++	l := s.store.orderLock(id)
++	l.Lock()
++	defer l.Unlock()
++	o, err := s.store.Get(id)
++	if err != nil {
++		writeErr(w, err)
++		return
++	}
++	switch o.Status {
++	case StatusPaying, StatusPaid:
++		httpx.WriteJSON(w, http.StatusOK, o)
++		return
++	case StatusPending:
++	default:
++		writeErr(w, ErrNotPayable)
++		return
++	}
++	ctx, cancel := context.WithTimeout(r.Context(), GatewayTimeout)
++	defer cancel()
++	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, strings.ToLower(o.Currency), o.ID)
++	if err != nil {
++		writeErr(w, err)
++		return
++	}
++	if in.ID == "" || !matches(o, in.Reference, in.Amount, in.Currency) {
++		writeErr(w, fmt.Errorf("%w: intent %q does not match the order", ErrGateway, in.ID))
++		return
++	}
++	o, err = s.store.StartPayment(id, in)
++	if err != nil {
++		writeErr(w, err)
++		return
++	}
++	httpx.WriteJSON(w, http.StatusOK, o)
++}
++
++func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
++	o, err := s.store.Get(r.PathValue("id"))
++	if err != nil {
++		writeErr(w, err)
++		return
++	}
++	if o.Status != StatusPaying {
++		httpx.WriteJSON(w, http.StatusOK, o)
++		return
++	}
++	ctx, cancel := context.WithTimeout(r.Context(), GatewayTimeout)
++	defer cancel()
++	in, err := s.gw.GetIntent(ctx, o.PaymentID)
++	if err != nil {
++		writeErr(w, err)
++		return
++	}
++	if in.ID != o.PaymentID || !matches(o, in.Reference, in.Amount, in.Currency) {
++		writeErr(w, fmt.Errorf("%w: intent %q does not match the order", ErrGateway, in.ID))
++		return
++	}
++	o, err = s.store.ApplyIntent(in)
++	if err != nil {
++		writeErr(w, fmt.Errorf("%w: %v", ErrGateway, err))
++		return
++	}
++	httpx.WriteJSON(w, http.StatusOK, o)
++}
++
++// parseSignature parses "t=<unix>,v1=<hex>[,v1=<hex>...]".
++func parseSignature(h string) (int64, [][]byte, bool) {
++	var t int64
++	var haveT bool
++	var macs [][]byte
++	for _, part := range strings.Split(h, ",") {
++		k, v, ok := strings.Cut(strings.TrimSpace(part), "=")
++		if !ok {
++			continue
++		}
++		switch k {
++		case "t":
++			n, err := strconv.ParseInt(v, 10, 64)
++			if err != nil {
++				return 0, nil, false
++			}
++			t, haveT = n, true
++		case "v1":
++			if m, err := hex.DecodeString(v); err == nil && len(m) == sha256.Size {
++				macs = append(macs, m)
++			}
++		}
++	}
++	return t, macs, haveT && len(macs) > 0
++}
++
++// VerifySignature checks a Paylink-Signature header against body.
++// It returns "" when valid, otherwise the error code to answer with.
++func VerifySignature(secret, header string, body []byte, now time.Time) string {
++	t, macs, ok := parseSignature(header)
++	if !ok {
++		return "INVALID_SIGNATURE"
++	}
++	m := hmac.New(sha256.New, []byte(secret))
++	fmt.Fprintf(m, "%d.", t)
++	m.Write(body)
++	want := m.Sum(nil)
++	valid := false
++	for _, got := range macs {
++		if hmac.Equal(got, want) {
++			valid = true
++		}
++	}
++	if !valid {
++		return "INVALID_SIGNATURE"
++	}
++	if d := now.Sub(time.Unix(t, 0)); d > WebhookTolerance || d < -WebhookTolerance {
++		return "STALE_TIMESTAMP"
++	}
++	return ""
++}
++
++var webhookStatus = map[string]string{
++	"payment.processing": "processing",
++	"payment.succeeded":  "succeeded",
++	"payment.failed":     "failed",
++}
++
++func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
++	body, err := httpx.ReadBody(r)
++	if err != nil {
++		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
++		return
++	}
++	if code := VerifySignature(s.cfg.WebhookSecret, r.Header.Get("Paylink-Signature"), body, s.now()); code != "" {
++		httpx.WriteError(w, http.StatusUnauthorized, code, "webhook signature rejected")
++		return
++	}
++	var ev struct {
++		ID   string `json:"id"`
++		Type string `json:"type"`
++		Data struct {
++			PaymentIntent *struct {
++				ID        string `json:"id"`
++				Amount    *int64 `json:"amount"`
++				Currency  string `json:"currency"`
++				Reference string `json:"reference"`
++			} `json:"payment_intent"`
++		} `json:"data"`
++	}
++	trimmed := strings.TrimSpace(string(body))
++	if !strings.HasPrefix(trimmed, "{") || json.Unmarshal(body, &ev) != nil || ev.ID == "" || ev.Type == "" {
++		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "webhook body must be an event object with id and type")
++		return
++	}
++	status, known := webhookStatus[ev.Type]
++	if !known {
++		httpx.WriteJSON(w, http.StatusOK, map[string]any{"received": true, "ignored": true})
++		return
++	}
++	pi := ev.Data.PaymentIntent
++	if pi == nil || pi.ID == "" || pi.Amount == nil || pi.Currency == "" || pi.Reference == "" {
++		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "data.payment_intent needs id, amount, currency, reference")
++		return
++	}
++	if _, err := s.store.ApplyIntent(Intent{ID: pi.ID, Amount: *pi.Amount, Currency: pi.Currency, Reference: pi.Reference, Status: status}); err != nil {
++		writeErr(w, err)
++		return
++	}
++	httpx.WriteJSON(w, http.StatusOK, map[string]any{"received": true})
++}
+diff -ruN workspace/internal/order/pay_test.go solution/internal/order/pay_test.go
+--- workspace/internal/order/pay_test.go
++++ solution/internal/order/pay_test.go
+@@ -0,0 +1,153 @@
++package order
++
++import (
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/yy169/paylink/internal/paygw"
++)
++
++const testSecret = "whsec_unit"
++
++// payEnv wires an order server to an in-process pay-gw whose webhooks go back
++// to the order server.
++func payEnv(t *testing.T) (*Store, http.Handler, *paygw.Gateway) {
++	t.Helper()
++	st, _ := newTestServer(t)
++	var orderH http.Handler
++	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { orderH.ServeHTTP(w, r) }))
++	t.Cleanup(hook.Close)
++	g := paygw.New(paygw.Config{APIKey: "sk_unit", WebhookSecret: testSecret, CallbackURL: hook.URL + "/webhooks/paylink"})
++	gw := httptest.NewServer(g.Handler())
++	t.Cleanup(gw.Close)
++	orderH = NewServer(st, Config{GatewayURL: gw.URL, APIKey: "sk_unit", WebhookSecret: testSecret}).Handler()
++	return st, orderH, g
++}
++
++func eventTypes(st *Store, id string) string {
++	evs, _ := st.Events(id)
++	var out []string
++	for _, e := range evs {
++		out = append(out, e.Type)
++	}
++	return strings.Join(out, ",")
++}
++
++func TestPayThenWebhookMarksPaid(t *testing.T) {
++	st, h, g := payEnv(t)
++	code, m := doReq(h, "POST", "/orders/ord-000007/pay", "")
++	if code != 200 || m["status"] != StatusPaying || m["payment_id"] == "" {
++		t.Fatalf("pay: %d %v", code, m)
++	}
++	pid := m["payment_id"].(string)
++	if code, m2 := doReq(h, "POST", "/orders/ord-000007/pay", ""); code != 200 || m2["payment_id"] != pid {
++		t.Fatalf("repeat pay: %d %v", code, m2)
++	}
++	_, d, err := g.Settle(pid, paygw.StatusSucceeded)
++	if err != nil || d.StatusCode != 200 {
++		t.Fatalf("settle: %+v %v", d, err)
++	}
++	o, _ := st.Get("ord-000007")
++	if o.Status != StatusPaid {
++		t.Fatalf("status = %s", o.Status)
++	}
++	if got := eventTypes(st, "ord-000007"); got != "created,payment_started,paid" {
++		t.Fatalf("events = %s", got)
++	}
++}
++
++func TestPayRules(t *testing.T) {
++	_, h, _ := payEnv(t)
++	if code, _ := doReq(h, "POST", "/orders/nope/pay", ""); code != 404 {
++		t.Fatalf("missing: %d", code)
++	}
++	if code, m := doReq(h, "POST", "/orders/ord-000008/pay", ""); code != 409 || m["error"].(map[string]any)["code"] != "ORDER_NOT_PAYABLE" {
++		t.Fatalf("cancelled: %d %v", code, m)
++	}
++	doReq(h, "POST", "/orders/ord-000007/pay", "")
++	if code, _ := doReq(h, "POST", "/orders/ord-000007/cancel", ""); code != 409 {
++		t.Fatalf("cancel paying: %d", code)
++	}
++}
++
++func TestGatewayDownIs502AndOrderUntouched(t *testing.T) {
++	st, _ := newTestServer(t)
++	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
++	defer dead.Close()
++	h := NewServer(st, Config{GatewayURL: dead.URL, APIKey: "k", WebhookSecret: testSecret}).Handler()
++	if code, m := doReq(h, "POST", "/orders/ord-000007/pay", ""); code != 502 || m["error"].(map[string]any)["code"] != "GATEWAY_ERROR" {
++		t.Fatalf("pay: %d %v", code, m)
++	}
++	if o, _ := st.Get("ord-000007"); o.Status != StatusPending || o.PaymentID != "" {
++		t.Fatalf("order changed: %+v", o)
++	}
++}
++
++func signedWebhook(t *testing.T, h http.Handler, body string, ts int64) (int, string) {
++	t.Helper()
++	req := httptest.NewRequest("POST", "/webhooks/paylink", strings.NewReader(body))
++	req.Header.Set("Paylink-Signature", paygw.Sign(testSecret, ts, []byte(body)))
++	rec := httptest.NewRecorder()
++	h.ServeHTTP(rec, req)
++	var m map[string]any
++	_ = json.Unmarshal(rec.Body.Bytes(), &m)
++	code, _ := m["error"].(map[string]any)
++	c, _ := code["code"].(string)
++	return rec.Code, c
++}
++
++func TestWebhookRules(t *testing.T) {
++	st, h, _ := payEnv(t)
++	_, m := doReq(h, "POST", "/orders/ord-000007/pay", "")
++	pid := m["payment_id"].(string)
++	ev := func(typ string, amount int64, cur string) string {
++		return fmt.Sprintf(`{"id":"evt_x","type":%q,"data":{"payment_intent":{"id":%q,"amount":%d,"currency":%q,"reference":"ord-000007"}}}`, typ, pid, amount, cur)
++	}
++	now := time.Now().Unix()
++	if code, c := signedWebhook(t, h, ev("payment.succeeded", 100, "cny"), now-301); code != 401 || c != "STALE_TIMESTAMP" {
++		t.Fatalf("stale: %d %s", code, c)
++	}
++	if code, c := signedWebhook(t, h, ev("payment.succeeded", 101, "cny"), now); code != 409 || c != "PAYMENT_MISMATCH" {
++		t.Fatalf("mismatch: %d %s", code, c)
++	}
++	if code, _ := signedWebhook(t, h, ev("payment.succeeded", 100, "CNY"), now); code != 200 {
++		t.Fatalf("ok: %d", code)
++	}
++	if code, _ := signedWebhook(t, h, ev("payment.failed", 100, "cny"), now); code != 200 {
++		t.Fatalf("late failed: %d", code)
++	}
++	if o, _ := st.Get("ord-000007"); o.Status != StatusPaid {
++		t.Fatalf("paid order was downgraded to %s", o.Status)
++	}
++	if got := eventTypes(st, "ord-000007"); got != "created,payment_started,paid" {
++		t.Fatalf("events = %s", got)
++	}
++	req := httptest.NewRequest("POST", "/webhooks/paylink", strings.NewReader(ev("payment.succeeded", 100, "cny")))
++	req.Header.Set("Paylink-Signature", fmt.Sprintf("t=%d,v1=%s", now, strings.Repeat("ab", 32)))
++	rec := httptest.NewRecorder()
++	h.ServeHTTP(rec, req)
++	if rec.Code != 401 {
++		t.Fatalf("forged: %d", rec.Code)
++	}
++}
++
++func TestVerifySignaturePrecedence(t *testing.T) {
++	now := time.Unix(1_800_000_000, 0)
++	body := []byte(`{"id":"e"}`)
++	if c := VerifySignature("s", paygw.Sign("s", now.Unix()-1000, body), body, now); c != "STALE_TIMESTAMP" {
++		t.Fatalf("stale: %q", c)
++	}
++	if c := VerifySignature("s", paygw.Sign("other", now.Unix()-1000, body), body, now); c != "INVALID_SIGNATURE" {
++		t.Fatalf("bad+stale: %q", c)
++	}
++	for _, h := range []string{"", "t=abc,v1=00", "v1=" + strings.Repeat("0", 64), fmt.Sprintf("t=%d", now.Unix())} {
++		if c := VerifySignature("s", h, body, now); c != "INVALID_SIGNATURE" {
++			t.Fatalf("%q: %q", h, c)
++		}
++	}
++}
+diff -ruN workspace/internal/order/paylink.go solution/internal/order/paylink.go
+--- workspace/internal/order/paylink.go
++++ solution/internal/order/paylink.go
+@@ -0,0 +1,130 @@
++package order
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"io"
++	"net/http"
++	"net/url"
++	"strings"
++	"time"
++)
++
++// GatewayTimeout bounds every call order-svc makes to pay-gw, retries included.
++const GatewayTimeout = 3 * time.Second
++
++// ErrGateway means pay-gw could not be reached, answered with an error, or
++// answered with something that does not match the order.
++var ErrGateway = errors.New("payment gateway error")
++
++// Intent is the part of a pay-gw payment intent order-svc uses.
++type Intent struct {
++	ID        string `json:"id"`
++	Amount    int64  `json:"amount"`
++	Currency  string `json:"currency"`
++	Reference string `json:"reference"`
++	Status    string `json:"status"`
++}
++
++// GatewayClient talks to pay-gw.
++type GatewayClient struct {
++	BaseURL string
++	APIKey  string
++	HTTP    *http.Client
++}
++
++// NewGatewayClient returns a client for the pay-gw at baseURL.
++func NewGatewayClient(baseURL, apiKey string) *GatewayClient {
++	return &GatewayClient{
++		BaseURL: strings.TrimRight(baseURL, "/"),
++		APIKey:  apiKey,
++		HTTP:    &http.Client{Timeout: GatewayTimeout},
++	}
++}
++
++// IdempotencyKey is the key for paying an order. It depends only on the order,
++// so every retry of the same payment reaches the same gateway intent.
++func IdempotencyKey(orderID string) string { return "order-svc:pay:" + orderID }
++
++// maxAttempts bounds how often call tries one request.
++const maxAttempts = 3
++
++// call sends one request and retries transport errors and 5xx answers (at most
++// maxAttempts tries, all within ctx). Any other non-2xx answer is returned as
++// an error at once. Retrying is safe: creates carry the same Idempotency-Key.
++func (c *GatewayClient) call(ctx context.Context, method, path, idemKey string, body []byte, out any) error {
++	var lastErr error
++	for attempt := 0; attempt < maxAttempts; attempt++ {
++		if attempt > 0 {
++			select {
++			case <-ctx.Done():
++				return fmt.Errorf("%w: %v (last error: %v)", ErrGateway, ctx.Err(), lastErr)
++			case <-time.After(time.Duration(50<<attempt) * time.Millisecond):
++			}
++		}
++		var rdr io.Reader
++		if body != nil {
++			rdr = bytes.NewReader(body)
++		}
++		req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, rdr)
++		if err != nil {
++			return fmt.Errorf("%w: %v", ErrGateway, err)
++		}
++		req.Header.Set("Authorization", "Bearer "+c.APIKey)
++		if body != nil {
++			req.Header.Set("Content-Type", "application/json")
++		}
++		if idemKey != "" {
++			req.Header.Set("Idempotency-Key", idemKey)
++		}
++		resp, err := c.HTTP.Do(req)
++		if err != nil {
++			lastErr = err
++			if ctx.Err() != nil {
++				return fmt.Errorf("%w: %v", ErrGateway, err)
++			}
++			continue
++		}
++		raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
++		resp.Body.Close()
++		switch {
++		case rerr != nil:
++			lastErr = rerr
++			continue
++		case resp.StatusCode >= 500:
++			lastErr = fmt.Errorf("pay-gw answered %d", resp.StatusCode)
++			continue
++		case resp.StatusCode < 200 || resp.StatusCode > 299:
++			return fmt.Errorf("%w: pay-gw answered %d: %s", ErrGateway, resp.StatusCode, bytes.TrimSpace(raw))
++		}
++		if err := json.Unmarshal(raw, out); err != nil {
++			return fmt.Errorf("%w: bad pay-gw answer: %v", ErrGateway, err)
++		}
++		return nil
++	}
++	return fmt.Errorf("%w: %v", ErrGateway, lastErr)
++}
++
++// CreateIntent creates (or, for a key already used, returns) a payment intent.
++func (c *GatewayClient) CreateIntent(ctx context.Context, key string, amount int64, currency, reference string) (Intent, error) {
++	body, _ := json.Marshal(map[string]any{"amount": amount, "currency": currency, "reference": reference})
++	var in Intent
++	err := c.call(ctx, http.MethodPost, "/v1/payment_intents", key, body, &in)
++	return in, err
++}
++
++// GetIntent reads a payment intent.
++func (c *GatewayClient) GetIntent(ctx context.Context, id string) (Intent, error) {
++	var in Intent
++	err := c.call(ctx, http.MethodGet, "/v1/payment_intents/"+url.PathEscape(id), "", nil, &in)
++	return in, err
++}
++
++// matches reports whether a gateway intent belongs to o: same reference,
++// same amount in minor units, same currency (pay-gw uses lowercase codes).
++func matches(o Order, reference string, amount int64, currency string) bool {
++	return reference == o.ID && amount == o.AmountCents && strings.EqualFold(currency, o.Currency)
++}
+diff -ruN workspace/internal/order/store.go solution/internal/order/store.go
+--- workspace/internal/order/store.go
++++ solution/internal/order/store.go
+@@ -29,6 +29,9 @@
+ var (
+ 	ErrNotFound       = errors.New("order not found")
+ 	ErrNotCancellable = errors.New("order cannot be cancelled in its current status")
++	ErrNotPayable     = errors.New("order cannot be paid in its current status")
++	ErrUnknownPayment = errors.New("payment is not one order-svc created")
++	ErrMismatch       = errors.New("payment does not match the order (reference, amount or currency)")
+ )
+ 
+ // Item is one order line.
+@@ -71,11 +74,19 @@
+ 	events map[string][]Event
+ 	seq    int
+ 	now    func() time.Time
++	// byPayment maps a gateway payment intent id to the order that created it.
++	byPayment map[string]string
++	// locks serialises pay/cancel per order (held across the gateway call).
++	locks map[string]*sync.Mutex
+ }
+ 
+ // NewStore returns an empty store.
+ func NewStore() *Store {
+-	return &Store{orders: map[string]*Order{}, events: map[string][]Event{}, now: func() time.Time { return time.Now().UTC() }}
++	return &Store{
++		orders: map[string]*Order{}, events: map[string][]Event{},
++		now:       func() time.Time { return time.Now().UTC() },
++		byPayment: map[string]string{}, locks: map[string]*sync.Mutex{},
++	}
+ }
+ 
+ // Load adds the seed orders from a JSON file {"orders":[...]}. Seed orders may

@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -140,7 +140,7 @@
+ 		writeErr(w, err)
+ 		return
+ 	}
+-	if o.Status != StatusPaying {
++	if o.Status == StatusCancelled {
+ 		httpx.WriteJSON(w, http.StatusOK, o)
+ 		return
+ 	}

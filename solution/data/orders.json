@@ -1,0 +1,41 @@
+{
+  "orders": [
+    {
+      "id": "ord-000001",
+      "customer_id": "cust-demo-1",
+      "items": [{"sku": "TEA-OOLONG-250G", "qty": 2, "unit_price_cents": 6800}, {"sku": "CUP-GLASS-01", "qty": 1, "unit_price_cents": 3900}],
+      "amount_cents": 17500,
+      "currency": "CNY",
+      "status": "pending",
+      "created_at": "2026-12-01T08:00:00Z"
+    },
+    {
+      "id": "ord-000002",
+      "customer_id": "cust-demo-2",
+      "items": [{"sku": "KETTLE-1L", "qty": 1, "unit_price_cents": 4599}],
+      "amount_cents": 4599,
+      "currency": "USD",
+      "status": "pending",
+      "created_at": "2026-12-01T09:30:00Z"
+    },
+    {
+      "id": "ord-000003",
+      "customer_id": "cust-demo-1",
+      "items": [{"sku": "TEA-GREEN-100G", "qty": 3, "unit_price_cents": 2500}],
+      "amount_cents": 7500,
+      "currency": "CNY",
+      "status": "cancelled",
+      "created_at": "2026-12-02T10:00:00Z",
+      "updated_at": "2026-12-02T10:05:00Z"
+    },
+    {
+      "id": "ord-000004",
+      "customer_id": "cust-demo-3",
+      "items": [{"sku": "GRINDER-MAN", "qty": 1, "unit_price_cents": 3250}],
+      "amount_cents": 3250,
+      "currency": "EUR",
+      "status": "pending",
+      "created_at": "2026-12-03T11:15:00Z"
+    }
+  ]
+}

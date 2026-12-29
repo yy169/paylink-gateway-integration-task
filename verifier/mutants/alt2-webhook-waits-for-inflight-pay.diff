@@ -1,0 +1,16 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -258,6 +258,12 @@
+ 		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "data.payment_intent needs id, amount, currency, reference")
+ 		return
+ 	}
++	if _, err := s.store.Get(pi.Reference); err == nil {
++		// apply after any payment of this order that is talking to pay-gw
++		l := s.store.orderLock(pi.Reference)
++		l.Lock()
++		defer l.Unlock()
++	}
+ 	if _, err := s.store.ApplyIntent(Intent{ID: pi.ID, Amount: *pi.Amount, Currency: pi.Currency, Reference: pi.Reference, Status: status}); err != nil {
+ 		writeErr(w, err)
+ 		return

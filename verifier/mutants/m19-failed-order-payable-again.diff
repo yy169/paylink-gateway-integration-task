@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -110,7 +110,7 @@
+ 	case StatusPaying, StatusPaid:
+ 		httpx.WriteJSON(w, http.StatusOK, o)
+ 		return
+-	case StatusPending:
++	case StatusPending, StatusFailed:
+ 	default:
+ 		writeErr(w, ErrNotPayable)
+ 		return

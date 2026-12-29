@@ -1,0 +1,17 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -151,11 +151,11 @@
+ 		writeErr(w, err)
+ 		return
+ 	}
+-	if in.ID != o.PaymentID || !matches(o, in.Reference, in.Amount, in.Currency) {
++	if in.ID != o.PaymentID {
+ 		writeErr(w, fmt.Errorf("%w: intent %q does not match the order", ErrGateway, in.ID))
+ 		return
+ 	}
+-	o, err = s.store.ApplyIntent(in)
++	o, err = s.store.ApplyIntent(Intent{ID: in.ID, Amount: o.AmountCents, Currency: o.Currency, Reference: o.ID, Status: in.Status})
+ 	if err != nil {
+ 		writeErr(w, fmt.Errorf("%w: %v", ErrGateway, err))
+ 		return

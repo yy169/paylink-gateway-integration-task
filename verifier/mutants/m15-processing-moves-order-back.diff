@@ -1,0 +1,31 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -37,15 +37,26 @@
+ // failed) never change, and "processing" never moves an order backwards, so
+ // duplicate and out-of-order updates are harmless. s.mu must be held.
+ func (s *Store) applyLocked(o *Order, gwStatus string) {
+-	if o.Status != StatusPaying {
++	if o.Status != StatusPaying && o.Status != StatusPaid {
+ 		return
+ 	}
+ 	var ev string
+ 	switch gwStatus {
+ 	case "succeeded":
++		if o.Status == StatusPaid {
++			return
++		}
+ 		o.Status, ev = StatusPaid, "paid"
+ 	case "failed":
++		if o.Status == StatusPaid {
++			return
++		}
+ 		o.Status, ev = StatusFailed, "payment_failed"
++	case "processing":
++		if o.Status == StatusPaying {
++			return
++		}
++		o.Status, ev = StatusPaying, "payment_started"
+ 	default:
+ 		return
+ 	}

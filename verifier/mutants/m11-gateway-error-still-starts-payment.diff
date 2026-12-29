@@ -1,0 +1,11 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -119,6 +119,7 @@
+ 	defer cancel()
+ 	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, strings.ToLower(o.Currency), o.ID)
+ 	if err != nil {
++		_, _ = s.store.StartPayment(id, Intent{Status: "processing"})
+ 		writeErr(w, err)
+ 		return
+ 	}

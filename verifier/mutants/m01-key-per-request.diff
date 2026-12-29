@@ -1,0 +1,14 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/paylink.go b/variant/internal/order/paylink.go
+--- a/solution/internal/order/paylink.go
++++ b/variant/internal/order/paylink.go
+@@ -47,7 +47,9 @@
+ 
+ // IdempotencyKey is the key for paying an order. It depends only on the order,
+ // so every retry of the same payment reaches the same gateway intent.
+-func IdempotencyKey(orderID string) string { return "order-svc:pay:" + orderID }
++func IdempotencyKey(orderID string) string {
++	return "order-svc:pay:" + orderID + ":" + time.Now().Format(time.RFC3339Nano)
++}
+ 
+ // maxAttempts bounds how often call tries one request.
+ const maxAttempts = 3

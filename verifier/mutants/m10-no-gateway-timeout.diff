@@ -1,0 +1,24 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -115,7 +115,7 @@
+ 		writeErr(w, ErrNotPayable)
+ 		return
+ 	}
+-	ctx, cancel := context.WithTimeout(r.Context(), GatewayTimeout)
++	ctx, cancel := context.WithCancel(r.Context())
+ 	defer cancel()
+ 	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, strings.ToLower(o.Currency), o.ID)
+ 	if err != nil {
+diff -ruN -x '*_test.go' a/solution/internal/order/paylink.go b/variant/internal/order/paylink.go
+--- a/solution/internal/order/paylink.go
++++ b/variant/internal/order/paylink.go
+@@ -41,7 +41,7 @@
+ 	return &GatewayClient{
+ 		BaseURL: strings.TrimRight(baseURL, "/"),
+ 		APIKey:  apiKey,
+-		HTTP:    &http.Client{Timeout: GatewayTimeout},
++		HTTP:    &http.Client{},
+ 	}
+ }
+ 

@@ -1,0 +1,11 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -197,7 +197,6 @@
+ 		return "INVALID_SIGNATURE"
+ 	}
+ 	m := hmac.New(sha256.New, []byte(secret))
+-	fmt.Fprintf(m, "%d.", t)
+ 	m.Write(body)
+ 	want := m.Sum(nil)
+ 	valid := false

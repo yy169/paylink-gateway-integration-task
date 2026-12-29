@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -250,7 +250,7 @@
+ 	}
+ 	status, known := webhookStatus[ev.Type]
+ 	if !known {
+-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"received": true, "ignored": true})
++		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "unknown event type")
+ 		return
+ 	}
+ 	pi := ev.Data.PaymentIntent

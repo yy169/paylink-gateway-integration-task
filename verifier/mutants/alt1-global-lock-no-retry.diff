@@ -1,0 +1,39 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -25,10 +25,10 @@
+ func (s *Store) orderLock(id string) *sync.Mutex {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+-	l, ok := s.locks[id]
++	l, ok := s.locks["*"] // one lock for every order
+ 	if !ok {
+ 		l = &sync.Mutex{}
+-		s.locks[id] = l
++		s.locks["*"] = l
+ 	}
+ 	return l
+ }
+diff -ruN -x '*_test.go' a/solution/internal/order/paylink.go b/variant/internal/order/paylink.go
+--- a/solution/internal/order/paylink.go
++++ b/variant/internal/order/paylink.go
+@@ -47,10 +47,10 @@
+ 
+ // IdempotencyKey is the key for paying an order. It depends only on the order,
+ // so every retry of the same payment reaches the same gateway intent.
+-func IdempotencyKey(orderID string) string { return "order-svc:pay:" + orderID }
++func IdempotencyKey(orderID string) string { return "paylink/" + orderID + "/attempt-1" }
+ 
+ // maxAttempts bounds how often call tries one request.
+-const maxAttempts = 3
++const maxAttempts = 1
+ 
+ // call sends one request and retries transport errors and 5xx answers (at most
+ // maxAttempts tries, all within ctx). Any other non-2xx answer is returned as
+@@ -126,5 +126,5 @@
+ // matches reports whether a gateway intent belongs to o: same reference,
+ // same amount in minor units, same currency (pay-gw uses lowercase codes).
+ func matches(o Order, reference string, amount int64, currency string) bool {
+-	return reference == o.ID && amount == o.AmountCents && strings.EqualFold(currency, o.Currency)
++	return reference == o.ID && amount == o.AmountCents && strings.ToUpper(currency) == o.Currency
+ }

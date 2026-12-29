@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -209,7 +209,7 @@
+ 	if !valid {
+ 		return "INVALID_SIGNATURE"
+ 	}
+-	if d := now.Sub(time.Unix(t, 0)); d > WebhookTolerance || d < -WebhookTolerance {
++	if d := now.Sub(time.Unix(t, 0)); d > 24*time.Hour {
+ 		return "STALE_TIMESTAMP"
+ 	}
+ 	return ""

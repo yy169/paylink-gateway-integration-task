@@ -1,0 +1,16 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/http.go b/variant/internal/order/http.go
+--- a/solution/internal/order/http.go
++++ b/variant/internal/order/http.go
+@@ -65,12 +65,6 @@
+ 	})
+ 	mux.HandleFunc("POST /orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+ 		id := r.PathValue("id")
+-		if _, err := s.store.Get(id); err == nil {
+-			// Wait for a payment that is talking to the gateway right now.
+-			l := s.store.orderLock(id)
+-			l.Lock()
+-			defer l.Unlock()
+-		}
+ 		o, err := s.store.Cancel(id)
+ 		if err != nil {
+ 			writeErr(w, err)

@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -78,7 +78,7 @@
+ func (s *Store) ApplyIntent(in Intent) (Order, error) {
+ 	s.mu.Lock()
+ 	defer s.mu.Unlock()
+-	id, ok := s.byPayment[in.ID]
++	id, ok := in.Reference, s.orders[in.Reference] != nil
+ 	if !ok {
+ 		return Order{}, ErrUnknownPayment
+ 	}

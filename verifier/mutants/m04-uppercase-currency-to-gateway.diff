@@ -1,0 +1,12 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -117,7 +117,7 @@
+ 	}
+ 	ctx, cancel := context.WithTimeout(r.Context(), GatewayTimeout)
+ 	defer cancel()
+-	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, strings.ToLower(o.Currency), o.ID)
++	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, o.Currency, o.ID)
+ 	if err != nil {
+ 		writeErr(w, err)
+ 		return

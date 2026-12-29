@@ -1,0 +1,14 @@
+diff -ruN -x '*_test.go' a/solution/internal/order/pay.go b/variant/internal/order/pay.go
+--- a/solution/internal/order/pay.go
++++ b/variant/internal/order/pay.go
+@@ -119,6 +119,10 @@
+ 	defer cancel()
+ 	in, err := s.gw.CreateIntent(ctx, IdempotencyKey(o.ID), o.AmountCents, strings.ToLower(o.Currency), o.ID)
+ 	if err != nil {
++		// treat an unanswered create as a fresh attempt next time
++		in, err = s.gw.CreateIntent(ctx, IdempotencyKey(o.ID)+"-retry", o.AmountCents, strings.ToLower(o.Currency), o.ID)
++	}
++	if err != nil {
+ 		writeErr(w, err)
+ 		return
+ 	}
